@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.8
+
+Fixes:
+
+- Decode percent-encoded SIP caller numbers before whitelist and ringtone lookup.
+
 ## 1.4.7
 
 Development:
