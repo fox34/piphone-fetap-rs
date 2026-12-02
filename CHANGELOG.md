@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.7
+
+Development:
+
+- Dev container (`.devcontainer/`) with Rust, Node.js and the ALSA/libgpiod headers.
+
 ## 1.4.5
 
 Features:

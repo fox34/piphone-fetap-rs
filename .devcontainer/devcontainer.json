@@ -1,0 +1,33 @@
+{
+  "name": "piphone",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    // Node.js for the DOM tests of the web pages (tests/test-webpage.js).
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    }
+  },
+  // Keep the cargo registry and the build output in volumes: the rvoip
+  // dependency tree is large, and a rebuilt container should not start over.
+  "mounts": [
+    "source=piphone-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=piphone-target,target=${containerWorkspaceFolder}/target,type=volume"
+  ],
+  // The volumes are created as root; hand them to the container user.
+  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry ${containerWorkspaceFolder}/target && cargo fetch && npm install",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "vadimcn.vscode-lldb"
+      ],
+      "settings": {
+        "rust-analyzer.cargo.features": ["harness"]
+      }
+    }
+  },
+  "remoteUser": "vscode"
+}

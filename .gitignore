@@ -8,3 +8,4 @@
 package-lock.json
 AGENTS.override.md
 
+.kilo/kilo.jsonc
