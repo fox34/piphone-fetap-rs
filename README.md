@@ -274,6 +274,13 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now piphone
 ```
 
+### Dev-Container
+
+`.devcontainer/` enthält eine Entwicklungsumgebung (Debian Trixie mit Rust, Node.js,
+`libasound2-dev` und `libgpiod-dev`), z.B. für VS Code („Reopen in Container“).
+Darin laufen `cargo check`, `cargo build` und die Tests; GPIO und Soundkarten stehen
+dort nicht zur Verfügung. Das Release-Binary wird weiterhin auf dem Raspberry Pi 5 gebaut.
+
 ## Tests
 
 Die Tests für Schema, Weboberfläche und HTTP-Schnittstelle laufen ohne Hardware:
