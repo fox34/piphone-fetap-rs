@@ -163,12 +163,34 @@ pub fn caller_number(from: &str) -> String {
         }
     }
 
-    let uri = uri.strip_prefix("sips:").or_else(|| uri.strip_prefix("sip:")).unwrap_or(uri);
+    let uri = uri
+        .strip_prefix("sips:")
+        .or_else(|| uri.strip_prefix("sip:"))
+        .unwrap_or(uri);
 
     // URI parameters and headers trail the user part.
     let uri = uri.split([';', '?']).next().unwrap_or(uri);
     let user = uri.split('@').next().unwrap_or(uri);
-    user.split(':').next().unwrap_or(user).to_string() // drop any port
+    let user = user.split(':').next().unwrap_or(user);
+    let bytes = user.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                decoded.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    // A caller identity is UTF-8; do not replace invalid encoded bytes with a
+    // different identity. Malformed percent escapes are copied above as written.
+    String::from_utf8(decoded).unwrap_or_else(|_| user.to_string())
 }
 
 /// Build a call target, adding the configured host when the number has none.
@@ -698,6 +720,26 @@ mod tests {
     fn strips_uri_parameters_and_ports() {
         assert_eq!(caller_number("sip:1234@host;transport=tcp"), "1234");
         assert_eq!(caller_number("sip:1234@host:5060"), "1234");
+    }
+
+    #[test]
+    fn decodes_percent_encoded_user_after_extracting_it() {
+        assert_eq!(caller_number("sip:%2B49891234@host"), "+49891234");
+        assert_eq!(caller_number("sip:%2b49891234@host;tag=abc"), "+49891234");
+        assert_eq!(caller_number("\"Caller\" <sip:%2B49891234@host>;tag=abc"), "+49891234");
+        assert_eq!(caller_number("sip:%2B49%38%39%31%32%33%34@host"), "+49891234");
+        assert_eq!(caller_number("sip:a%40b%3Bc%3Ad%3Fe@host"), "a@b;c:d?e");
+        assert_eq!(caller_number("sip:%252B123@host"), "%2B123");
+        assert_eq!(caller_number("sip:+123@host"), "+123");
+        assert_eq!(caller_number("sip:%C3%A4@host"), "ä");
+    }
+
+    #[test]
+    fn preserves_invalid_percent_encoding() {
+        for user in ["123%", "123%2", "123%GG", "123%2G", "123%FF"] {
+            assert_eq!(caller_number(&format!("sip:{user}@host")), user);
+        }
+        assert_eq!(caller_number("sip:%2B123%GG@host"), "+123%GG");
     }
 
     #[test]

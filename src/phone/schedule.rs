@@ -205,6 +205,14 @@ mod tests {
     }
 
     #[test]
+    fn whitelist_accepts_a_percent_encoded_sip_caller() {
+        let caller = crate::sip::caller_number("\"Caller\" <sip:%2B49891234@host>;tag=abc");
+        assert!(known(&caller, &[INTERNATIONAL]));
+        assert!(known(&caller, &[INTERNATIONAL_PLAIN]));
+        assert!(!known(&caller, &["+49899999"]));
+    }
+
+    #[test]
     fn whitelist_accepts_the_derived_spelling() {
         // Exactly one alternative is derived, and it depends on the caller's
         // own format: 00 and + are each other's alternative, while the national
