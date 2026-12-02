@@ -40,8 +40,7 @@ const MEDIA_PORT_END: u16 = 30100;
 fn local_addr_for(host: &str) -> Option<std::net::IpAddr> {
     use std::net::UdpSocket;
 
-    let ipv6 = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_ipv6());
-    let socket = UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" }).ok()?;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect((host, 9)).ok()?; // discard port: nothing is sent
     let address = socket.local_addr().ok()?;
     Some(address.ip())
@@ -202,45 +201,30 @@ pub fn call_target(number: &str, host: &str) -> String {
     format!("sip:{}@{}", number, host)
 }
 
-/// Pin the optional UDP proxy for this endpoint's lifetime. A hostname left in
-/// rvoip's Route URI would be resolved again on each authentication attempt.
-async fn resolve_proxy(proxy: &str, bind_addr: std::net::SocketAddr) -> Result<Option<std::net::SocketAddr>, SipError> {
+/// The outbound proxy as a route URI for rvoip, or `None` when none is set.
+///
+/// The name is resolved here, once, rather than left to rvoip, because rvoip
+/// sends to the *first* address it finds and that is IPv6 whenever the proxy
+/// has an AAAA record. The endpoint socket is IPv4, so the send fails with
+/// `EAFNOSUPPORT` and not a single packet leaves. The resolver is rvoip's own,
+/// so a name that only exists as `_sip._udp` SRV (no A record) still works.
+///
+/// `;lr` is required: without loose routing rvoip sends the INVITE to the
+/// Request-URI instead of the proxy.
+async fn proxy_route(proxy: &str, bind_addr: std::net::SocketAddr) -> Result<Option<String>, SipError> {
     let proxy = proxy.trim();
     if proxy.is_empty() {
         return Ok(None);
     }
-    let uri = proxy_uri(proxy)?;
-    let candidates = rvoip_sip_dialog::dialog::dialog_utils::resolve_uri_to_candidates(&uri).await;
-    candidates.into_iter()
+    let unusable = || SipError(format!("Outbound-Proxy {} nicht auflösbar.", proxy));
+    let uri: rvoip_sip_dialog::Uri = format!("sip:{proxy};transport=udp").parse().map_err(|_| unusable())?;
+    let address = rvoip_sip_dialog::dialog::dialog_utils::resolve_uri_to_candidates(&uri)
+        .await
+        .into_iter()
         .map(|target| target.addr)
         .find(|address| address.is_ipv4() == bind_addr.is_ipv4())
-        .map(Some)
-        .ok_or_else(|| SipError("Outbound-Proxy nicht auflösbar oder ohne passende IP-Familie.".to_string()))
-}
-
-fn proxy_uri(proxy: &str) -> Result<rvoip_sip_dialog::Uri, SipError> {
-    let invalid = || SipError("Outbound-Proxy muss ein Host oder eine IP mit optionalem Port sein.".to_string());
-    let authority = if let Ok(address) = proxy.parse::<std::net::SocketAddr>() {
-        if address.port() == 0 {
-            return Err(invalid());
-        }
-        address.to_string()
-    } else if let Ok(ip) = proxy.parse::<std::net::IpAddr>() {
-        if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() }
-    } else {
-        if proxy.contains(['/', '@', ';', '?', '<', '>', '[', ']']) || proxy.chars().any(char::is_whitespace) {
-            return Err(invalid());
-        }
-        if let Some((host, port)) = proxy.rsplit_once(':') {
-            if host.is_empty() || host.contains(':') || port.parse::<u16>().map_err(|_| invalid())? == 0 {
-                return Err(invalid());
-            }
-        }
-        proxy.to_string()
-    };
-    // Do not add a default port here: an explicit port bypasses SIP SRV
-    // discovery. The resolver applies 5060 only when no service is published.
-    format!("sip:{authority};transport=udp").parse().map_err(|_| invalid())
+        .ok_or_else(unusable)?;
+    Ok(Some(format!("sip:{address};transport=udp;lr")))
 }
 
 /// The state that the SIP loop, an incoming call's task and the audio pump all
@@ -313,11 +297,7 @@ impl SipClient {
         // SDP has to carry a routable address, so the endpoint is bound
         // everywhere but advertises the address the OS would use to reach the
         // server.
-        let proxy = resolve_proxy(proxy, bind_addr).await?;
-        let peer = proxy
-            .map(|address| address.ip().to_string())
-            .unwrap_or_else(|| hostname.to_string());
-        let advertised = local_addr_for(&peer)
+        let advertised = local_addr_for(hostname)
             .map(|ip| std::net::SocketAddr::new(ip, bind_addr.port()))
             .unwrap_or(bind_addr);
 
@@ -334,10 +314,10 @@ impl SipClient {
             .bind_addr(bind_addr)
             .advertised_addr(advertised)
             .media_ports(MEDIA_PORT_START, MEDIA_PORT_END);
-        if let Some(proxy) = proxy {
-            // Loose routing selects the proxy without replacing the logical
-            // registrar, callee or Digest URI with its numeric next hop.
-            builder = builder.outbound_proxy(format!("sip:{proxy};transport=udp;lr"));
+        if let Some(route) = proxy_route(proxy, bind_addr).await? {
+            // Registrar, callee and Digest URI keep `hostname`; only the next
+            // hop changes.
+            builder = builder.outbound_proxy(route);
         }
         let endpoint = builder
             .build()
@@ -811,62 +791,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolves_optional_proxy_with_default_or_explicit_port() {
-        let bind = "0.0.0.0:5060".parse().unwrap();
-        assert_eq!(resolve_proxy("", bind).await.unwrap(), None);
-        assert_eq!(resolve_proxy("  ", bind).await.unwrap(), None);
-        for (proxy, expected) in [("127.0.0.1", "127.0.0.1:5060"), (" 127.0.0.1:5070 ", "127.0.0.1:5070")] {
-            assert_eq!(
-                resolve_proxy(proxy, bind).await.unwrap(),
-                Some(expected.parse().unwrap())
-            );
-        }
-        let localhost = resolve_proxy("localhost:5070", bind).await.unwrap().unwrap();
-        assert!(localhost.ip().is_loopback());
-        assert!(localhost.is_ipv4());
-        assert_eq!(localhost.port(), 5070);
-        let ipv6_bind = "[::]:5060".parse().unwrap();
-        assert_eq!(
-            resolve_proxy("::1", ipv6_bind).await.unwrap(),
-            Some("[::1]:5060".parse().unwrap())
-        );
-        assert_eq!(
-            resolve_proxy("[::1]:5070", ipv6_bind).await.unwrap(),
-            Some("[::1]:5070".parse().unwrap())
-        );
-    }
-
-    #[test]
-    fn proxy_without_a_port_keeps_sip_service_discovery_enabled() {
-        assert_eq!(proxy_uri("proxy.example.org").unwrap().port, None);
-        assert_eq!(proxy_uri("proxy.example.org:5070").unwrap().port, Some(5070));
-        assert_eq!(proxy_uri("127.0.0.1").unwrap().port, None);
-        assert_eq!(proxy_uri("[::1]:5070").unwrap().port, Some(5070));
-        assert!(proxy_uri("proxy.example.org:0").is_err());
-    }
-
-    #[tokio::test]
-    #[ignore = "requires a public test proxy and live DNS"]
-    async fn resolves_a_live_sip_proxy_service() {
-        let proxy = std::env::var("PIPHONE_TEST_PROXY").expect("public proxy hostname required");
-        let address = resolve_proxy(&proxy, "0.0.0.0:5060".parse().unwrap()).await.unwrap().unwrap();
-        println!("Resolved public UDP proxy to {address}");
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_or_incompatible_proxy_without_falling_back() {
-        let bind = "0.0.0.0:5060".parse().unwrap();
-        for proxy in [
-            "sip:host",
-            "user@host",
-            "host;lr",
-            "host/path",
-            "host:0",
-            "host:65536",
-            "host:abc",
-            "::1",
-        ] {
-            assert!(resolve_proxy(proxy, bind).await.is_err(), "invalid proxy accepted");
-        }
+    async fn proxy_route_pins_one_address_of_the_endpoint_family() {
+        let v4 = "0.0.0.0:5060".parse().unwrap();
+        assert_eq!(proxy_route("", v4).await.unwrap(), None);
+        assert_eq!(proxy_route("  ", v4).await.unwrap(), None);
+        assert_eq!(proxy_route("10.0.0.2", v4).await.unwrap().unwrap(), "sip:10.0.0.2:5060;transport=udp;lr");
+        assert_eq!(proxy_route(" 10.0.0.2:5070 ", v4).await.unwrap().unwrap(), "sip:10.0.0.2:5070;transport=udp;lr");
+        assert_eq!(proxy_route("localhost:5070", v4).await.unwrap().unwrap(), "sip:127.0.0.1:5070;transport=udp;lr");
+        // An IPv6 proxy cannot be reached from the IPv4 socket: refused, not sent into the void.
+        assert!(proxy_route("[::1]", v4).await.is_err());
     }
 }

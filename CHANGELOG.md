@@ -1,13 +1,15 @@
 # Changelog
 
-## 1.4.10
+## 1.4.11
 
 Fixes:
 
-- Resolve outbound proxies through SIP DNS service discovery, preserving SRV
-  priority and port before pinning the selected address for the session.
-- Add an optional UDP outbound proxy, resolved once per SIP session, to keep
-  REGISTER and INVITE authentication retries on the same provider node.
+- Optional outbound proxy (`[sip] proxy`). A provider whose registrar name
+  spreads over many equal nodes answered each INVITE authentication retry
+  from a different node with `stale=true`; routing through its proxy keeps
+  REGISTER and INVITE on one server. The proxy name is resolved once at SIP
+  start to an address of the endpoint's IP family, since rvoip would otherwise
+  pick its IPv6 address and fail to send from the IPv4 socket.
 
 ## 1.4.8
 
