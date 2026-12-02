@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.9
+
+Fixes:
+
+- Resolve outbound proxies through SIP DNS service discovery, preserving SRV
+  priority and port before pinning the selected address for the session.
+
 ## 1.4.8
 
 Fixes:

@@ -360,7 +360,8 @@ pub static SECTIONS: LazyLock<Vec<SectionSpec>> = LazyLock::new(|| {
                 OptionSpec::new("proxy", "SIP-Outbound-Proxy", ValueType::String)
                     .default(str_val(""))
                     .comment(&[
-                        "Optionaler UDP-Proxy als Host oder IP, ggf. mit Port (Standard: 5060). Leer = deaktiviert.",
+                        "Optionaler UDP-Proxy als Host oder IP, ggf. mit Port. Leer = deaktiviert.",
+                        "Ohne Port wird der SIP-Dienst per DNS-SRV gesucht (sonst Standard: 5060); mit Port direkt die Hostadresse.",
                         "Der Proxy wird beim SIP-Start einmal aufgelöst, damit Authentifizierungsversuche denselben Server erreichen.",
                         "SIP-Server, Rufnummern und Authentifizierungs-Domain bleiben unverändert.",
                     ]),

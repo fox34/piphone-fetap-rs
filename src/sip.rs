@@ -209,29 +209,38 @@ async fn resolve_proxy(proxy: &str, bind_addr: std::net::SocketAddr) -> Result<O
     if proxy.is_empty() {
         return Ok(None);
     }
+    let uri = proxy_uri(proxy)?;
+    let candidates = rvoip_sip_dialog::dialog::dialog_utils::resolve_uri_to_candidates(&uri).await;
+    candidates.into_iter()
+        .map(|target| target.addr)
+        .find(|address| address.is_ipv4() == bind_addr.is_ipv4())
+        .map(Some)
+        .ok_or_else(|| SipError("Outbound-Proxy nicht auflösbar oder ohne passende IP-Familie.".to_string()))
+}
+
+fn proxy_uri(proxy: &str) -> Result<rvoip_sip_dialog::Uri, SipError> {
     let invalid = || SipError("Outbound-Proxy muss ein Host oder eine IP mit optionalem Port sein.".to_string());
-    let (host, port) = if let Ok(address) = proxy.parse::<std::net::SocketAddr>() {
-        (address.ip().to_string(), address.port())
-    } else if let Ok(ip) = proxy.parse::<std::net::IpAddr>() {
-        (ip.to_string(), 5060)
-    } else if let Some((host, port)) = proxy.rsplit_once(':') {
-        if host.is_empty() || host.contains(':') {
+    let authority = if let Ok(address) = proxy.parse::<std::net::SocketAddr>() {
+        if address.port() == 0 {
             return Err(invalid());
         }
-        (host.to_string(), port.parse::<u16>().map_err(|_| invalid())?)
+        address.to_string()
+    } else if let Ok(ip) = proxy.parse::<std::net::IpAddr>() {
+        if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() }
     } else {
-        (proxy.to_string(), 5060)
+        if proxy.contains(['/', '@', ';', '?', '<', '>', '[', ']']) || proxy.chars().any(char::is_whitespace) {
+            return Err(invalid());
+        }
+        if let Some((host, port)) = proxy.rsplit_once(':') {
+            if host.is_empty() || host.contains(':') || port.parse::<u16>().map_err(|_| invalid())? == 0 {
+                return Err(invalid());
+            }
+        }
+        proxy.to_string()
     };
-    if port == 0 || host.contains(['/', '@', ';', '?', '<', '>', '[', ']']) || host.chars().any(char::is_whitespace) {
-        return Err(invalid());
-    }
-    let mut addresses = tokio::net::lookup_host((host.as_str(), port))
-        .await
-        .map_err(|_| SipError("Outbound-Proxy nicht auflösbar.".to_string()))?;
-    let address = addresses.find(|address| address.is_ipv4() == bind_addr.is_ipv4());
-    address
-        .map(Some)
-        .ok_or_else(|| SipError("Outbound-Proxy hat keine Adresse für die lokale IP-Familie.".to_string()))
+    // Do not add a default port here: an explicit port bypasses SIP SRV
+    // discovery. The resolver applies 5060 only when no service is published.
+    format!("sip:{authority};transport=udp").parse().map_err(|_| invalid())
 }
 
 /// The state that the SIP loop, an incoming call's task and the audio pump all
@@ -825,6 +834,23 @@ mod tests {
             resolve_proxy("[::1]:5070", ipv6_bind).await.unwrap(),
             Some("[::1]:5070".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn proxy_without_a_port_keeps_sip_service_discovery_enabled() {
+        assert_eq!(proxy_uri("proxy.example.org").unwrap().port, None);
+        assert_eq!(proxy_uri("proxy.example.org:5070").unwrap().port, Some(5070));
+        assert_eq!(proxy_uri("127.0.0.1").unwrap().port, None);
+        assert_eq!(proxy_uri("[::1]:5070").unwrap().port, Some(5070));
+        assert!(proxy_uri("proxy.example.org:0").is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a public test proxy and live DNS"]
+    async fn resolves_a_live_sip_proxy_service() {
+        let proxy = std::env::var("PIPHONE_TEST_PROXY").expect("public proxy hostname required");
+        let address = resolve_proxy(&proxy, "0.0.0.0:5060".parse().unwrap()).await.unwrap().unwrap();
+        println!("Resolved public UDP proxy to {address}");
     }
 
     #[tokio::test]
