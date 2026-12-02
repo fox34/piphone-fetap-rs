@@ -1,19 +1,19 @@
 # Changelog
 
-## 1.4.9
+## 1.4.10
 
 Fixes:
 
 - Resolve outbound proxies through SIP DNS service discovery, preserving SRV
   priority and port before pinning the selected address for the session.
+- Add an optional UDP outbound proxy, resolved once per SIP session, to keep
+  REGISTER and INVITE authentication retries on the same provider node.
 
 ## 1.4.8
 
 Fixes:
 
 - Decode percent-encoded SIP caller numbers before whitelist and ringtone lookup.
-- Add an optional UDP outbound proxy, resolved once per SIP session, to keep
-  REGISTER and INVITE authentication retries on the same provider node.
 
 ## 1.4.7
 

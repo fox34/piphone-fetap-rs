@@ -1164,17 +1164,6 @@ mod tests {
     }
 
     #[test]
-    fn decoded_sip_caller_gets_their_own_ringtone() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path();
-        Sound::Ringtone.spec().store(base, &wav()).unwrap();
-        Pool::Ringtones.store(base, "ringtone-49891234.wav", &wav()).unwrap();
-        let caller = crate::sip::caller_number("sip:%2B49891234@host");
-        assert_eq!(digits(&caller), "49891234");
-        assert!(ringtone_for(base, &caller).unwrap().ends_with("ringtones/ringtone-49891234.wav"));
-    }
-
-    #[test]
     fn a_deleted_ringtone_is_gone() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
@@ -1190,6 +1179,17 @@ mod tests {
             Pool::Ringtones.delete(base, "ringtone-08912345.wav").unwrap_err(),
             StoreError::Missing
         );
+    }
+
+    #[test]
+    fn decoded_sip_caller_gets_their_own_ringtone() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        Sound::Ringtone.spec().store(base, &wav()).unwrap();
+        Pool::Ringtones.store(base, "ringtone-49891234.wav", &wav()).unwrap();
+        let caller = crate::sip::caller_number("sip:%2B49891234@host");
+        assert_eq!(digits(&caller), "49891234");
+        assert!(ringtone_for(base, &caller).unwrap().ends_with("ringtones/ringtone-49891234.wav"));
     }
 
     // ------------------------------------------------------------ Einschlafmusik

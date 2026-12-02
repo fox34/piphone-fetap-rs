@@ -770,6 +770,12 @@ mod tests {
     }
 
     #[test]
+    fn strips_uri_parameters_and_ports() {
+        assert_eq!(caller_number("sip:1234@host;transport=tcp"), "1234");
+        assert_eq!(caller_number("sip:1234@host:5060"), "1234");
+    }
+
+    #[test]
     fn decodes_percent_encoded_user_after_extracting_it() {
         assert_eq!(caller_number("sip:%2B49891234@host"), "+49891234");
         assert_eq!(caller_number("sip:%2b49891234@host;tag=abc"), "+49891234");
@@ -787,12 +793,6 @@ mod tests {
             assert_eq!(caller_number(&format!("sip:{user}@host")), user);
         }
         assert_eq!(caller_number("sip:%2B123%GG@host"), "+123%GG");
-    }
-
-    #[test]
-    fn strips_uri_parameters_and_ports() {
-        assert_eq!(caller_number("sip:1234@host;transport=tcp"), "1234");
-        assert_eq!(caller_number("sip:1234@host:5060"), "1234");
     }
 
     #[test]
