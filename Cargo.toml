@@ -1,6 +1,6 @@
 [package]
 name = "piphone"
-version = "1.4.8"
+version = "1.4.11"
 authors = ["Steffen Manzer"]
 edition = "2021"
 rust-version = "1.91"
@@ -39,6 +39,8 @@ tokio = { version = "1", features = [
 
 # SIP stack - replaces linphonec
 rvoip = "0.3.12"
+# Its RFC 3263 resolver, to resolve the outbound proxy once (see sip::proxy_route).
+rvoip-sip-dialog = "0.3.12"
 
 # Web interface
 axum = "0.8"

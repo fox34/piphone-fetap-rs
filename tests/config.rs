@@ -68,6 +68,20 @@ fn section_of<'a>(data: &'a Table, name: &str) -> &'a std::collections::BTreeMap
 // -----------------------------------------------------------------------------
 
 #[test]
+fn outbound_proxy_is_optional_and_survives_the_schema_round_trip() {
+    let (cleaned, errors) = config::validate(&base());
+    assert!(errors.is_empty());
+    assert_eq!(config::option_str(&cleaned, "sip", "proxy"), "");
+
+    let configured = with(&[("sip", &[("proxy", "\"proxy.example.org:5060\"")])]);
+    assert!(config::unknown(&configured).is_empty());
+    let (cleaned, errors) = config::validate(&configured);
+    assert!(errors.is_empty());
+    let restored = config::parse(&config::dump(&cleaned)).unwrap();
+    assert_eq!(config::option_str(&restored, "sip", "proxy"), "proxy.example.org:5060");
+}
+
+#[test]
 fn example_configuration_is_valid_and_round_trips() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("support/config-example.toml");
     let original = config::read(&path).expect("Beispieldatei lesen");

@@ -329,6 +329,7 @@ setTimeout(async () => {
 
   console.log('Eingaben sammeln');
   doc.querySelector('[data-section="sip"] [data-field="host"] input').value = 'fritz.box';
+  doc.querySelector('[data-section="sip"] [data-field="proxy"] input').value = 'proxy.example.org';
   doc.querySelector('[data-section="sip"] [data-field="dial_timeout"] input').value = '45';
   doc.querySelector('[data-section="sip"] [data-field="whitelist_active"] input').checked = true;
   // Ein Tag je Feld: Montag früher, Samstag später als in der Konfiguration
@@ -347,6 +348,7 @@ setTimeout(async () => {
   const sent = JSON.parse(post.options.body);
 
   check('geänderter SIP-Server gesendet', sent.sip.host === 'fritz.box');
+  check('SIP-Outbound-Proxy gesendet', sent.sip.proxy === 'proxy.example.org');
   check('Zahlenwert als Text gesendet', sent.sip.dial_timeout === '45');
   check('Checkbox als Boolean gesendet', sent.sip.whitelist_active === true);
   check('Liste als Array gesendet', Array.isArray(sent.misc.wake_up_times) && sent.misc.wake_up_times.length === 7);

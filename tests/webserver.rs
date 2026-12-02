@@ -409,7 +409,7 @@ async fn sip_section_describes_every_option() {
 
     assert_eq!(
         keys,
-        vec!["host", "user", "pass", "dial_timeout", "dnd_from", "dnd_to", "whitelist_active", "max_call_duration"]
+        vec!["host", "proxy", "user", "pass", "dial_timeout", "dnd_from", "dnd_to", "whitelist_active", "max_call_duration"]
     );
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.11
+
+Fixes:
+
+- Optional outbound proxy (`[sip] proxy`). A provider whose registrar name
+  spreads over many equal nodes answered each INVITE authentication retry
+  from a different node with `stale=true`; routing through its proxy keeps
+  REGISTER and INVITE on one server. The proxy name is resolved once at SIP
+  start to an address of the endpoint's IP family, since rvoip would otherwise
+  pick its IPv6 address and fail to send from the IPv4 socket.
+
 ## 1.4.8
 
 Fixes:

@@ -9,6 +9,8 @@ wifi_test_host = "10.0.0.1"
 
 [sip]
 host = "10.0.0.1"
+# Optionaler Outbound-Proxy als Host oder IP, ggf. mit Port. Leer = deaktiviert.
+proxy = ""
 user = "test"
 pass = "test"
 

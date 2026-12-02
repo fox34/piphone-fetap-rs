@@ -201,6 +201,32 @@ pub fn call_target(number: &str, host: &str) -> String {
     format!("sip:{}@{}", number, host)
 }
 
+/// The outbound proxy as a route URI for rvoip, or `None` when none is set.
+///
+/// The name is resolved here, once, rather than left to rvoip, because rvoip
+/// sends to the *first* address it finds and that is IPv6 whenever the proxy
+/// has an AAAA record. The endpoint socket is IPv4, so the send fails with
+/// `EAFNOSUPPORT` and not a single packet leaves. The resolver is rvoip's own,
+/// so a name that only exists as `_sip._udp` SRV (no A record) still works.
+///
+/// `;lr` is required: without loose routing rvoip sends the INVITE to the
+/// Request-URI instead of the proxy.
+async fn proxy_route(proxy: &str, bind_addr: std::net::SocketAddr) -> Result<Option<String>, SipError> {
+    let proxy = proxy.trim();
+    if proxy.is_empty() {
+        return Ok(None);
+    }
+    let unusable = || SipError(format!("Outbound-Proxy {} nicht auflösbar.", proxy));
+    let uri: rvoip_sip_dialog::Uri = format!("sip:{proxy};transport=udp").parse().map_err(|_| unusable())?;
+    let address = rvoip_sip_dialog::dialog::dialog_utils::resolve_uri_to_candidates(&uri)
+        .await
+        .into_iter()
+        .map(|target| target.addr)
+        .find(|address| address.is_ipv4() == bind_addr.is_ipv4())
+        .ok_or_else(unusable)?;
+    Ok(Some(format!("sip:{address};transport=udp;lr")))
+}
+
 /// The state that the SIP loop, an incoming call's task and the audio pump all
 /// act on the same call with.
 ///
@@ -261,6 +287,7 @@ impl SipClient {
     /// binding is left to all interfaces so the phone works on any network.
     pub async fn connect(
         hostname: &str,
+        proxy: &str,
         username: &str,
         password: &str,
         bind_addr: std::net::SocketAddr,
@@ -278,7 +305,7 @@ impl SipClient {
             println!("SIP: hört auf {}, meldet {}", bind_addr, advertised);
         }
 
-        let endpoint = Endpoint::builder()
+        let mut builder = Endpoint::builder()
             .name(username)
             .account(username)
             .password(password)
@@ -286,7 +313,13 @@ impl SipClient {
             .profile(EndpointProfile::LanPbx)
             .bind_addr(bind_addr)
             .advertised_addr(advertised)
-            .media_ports(MEDIA_PORT_START, MEDIA_PORT_END)
+            .media_ports(MEDIA_PORT_START, MEDIA_PORT_END);
+        if let Some(route) = proxy_route(proxy, bind_addr).await? {
+            // Registrar, callee and Digest URI keep `hostname`; only the next
+            // hop changes.
+            builder = builder.outbound_proxy(route);
+        }
+        let endpoint = builder
             .build()
             .await
             .map_err(|e| SipError(format!("Endpunkt nicht startbar: {}", explain(&e))))?;
@@ -755,5 +788,17 @@ mod tests {
     fn builds_call_target() {
         assert_eq!(call_target("08912345", "10.0.0.1"), "sip:08912345@10.0.0.1");
         assert_eq!(call_target("sip:already@host", "other"), "sip:already@host");
+    }
+
+    #[tokio::test]
+    async fn proxy_route_pins_one_address_of_the_endpoint_family() {
+        let v4 = "0.0.0.0:5060".parse().unwrap();
+        assert_eq!(proxy_route("", v4).await.unwrap(), None);
+        assert_eq!(proxy_route("  ", v4).await.unwrap(), None);
+        assert_eq!(proxy_route("10.0.0.2", v4).await.unwrap().unwrap(), "sip:10.0.0.2:5060;transport=udp;lr");
+        assert_eq!(proxy_route(" 10.0.0.2:5070 ", v4).await.unwrap().unwrap(), "sip:10.0.0.2:5070;transport=udp;lr");
+        assert_eq!(proxy_route("localhost:5070", v4).await.unwrap().unwrap(), "sip:127.0.0.1:5070;transport=udp;lr");
+        // An IPv6 proxy cannot be reached from the IPv4 socket: refused, not sent into the void.
+        assert!(proxy_route("[::1]", v4).await.is_err());
     }
 }
