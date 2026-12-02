@@ -261,7 +261,7 @@ Der Pi Zero 2W hat zu wenig Arbeitsspeicher und der Prozess wäre sehr langsam.
 Neben den u.g. Paketen wird auch eine Rust-Toolchain (`rustup`) benötigt.
 
 ```
-apt install build-essentials pkg-config libasound2-dev libgpiod-dev
+apt install build-essential pkg-config libasound2-dev libgpiod-dev
 cargo build --release
 scp target/release/aarch64-unknown-linux-gnu/release/piphone piphone:/usr/local/bin/piphone
 ```

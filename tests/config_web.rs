@@ -166,6 +166,20 @@ fn form_shows_the_values_from_the_file() {
 }
 
 #[test]
+fn outbound_proxy_can_be_saved_from_the_generated_form() {
+    let (_dir, path) = workspace();
+    let phone = FilePhone::new(&path);
+    let schema = schema_of(&phone);
+    assert_eq!(field(section(&schema, "sip"), "proxy")["value"], "");
+    let payload = as_browser_sends(&schema, &json!({"sip": {"proxy": "proxy.example.org"}}));
+    let (ok, changed, restarted, _) = save(&phone, &payload);
+    assert!(ok);
+    assert_eq!(changed, vec!["[sip]"]);
+    assert!(restarted);
+    assert_eq!(config::option_str(&phone.stored(), "sip", "proxy"), "proxy.example.org");
+}
+
+#[test]
 fn adds_and_removes_short_codes() {
     let (_dir, path) = workspace();
     let phone = FilePhone::new(&path);

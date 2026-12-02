@@ -9,6 +9,8 @@ wifi_test_host = "10.0.0.1"
 
 [sip]
 host = "10.0.0.1"
+# Optionaler UDP-Outbound-Proxy, einmal pro SIP-Start aufgelöst. Leer = deaktiviert.
+proxy = ""
 user = "test"
 pass = "test"
 

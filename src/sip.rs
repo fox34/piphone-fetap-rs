@@ -40,7 +40,8 @@ const MEDIA_PORT_END: u16 = 30100;
 fn local_addr_for(host: &str) -> Option<std::net::IpAddr> {
     use std::net::UdpSocket;
 
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let ipv6 = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_ipv6());
+    let socket = UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" }).ok()?;
     socket.connect((host, 9)).ok()?; // discard port: nothing is sent
     let address = socket.local_addr().ok()?;
     Some(address.ip())
@@ -163,12 +164,34 @@ pub fn caller_number(from: &str) -> String {
         }
     }
 
-    let uri = uri.strip_prefix("sips:").or_else(|| uri.strip_prefix("sip:")).unwrap_or(uri);
+    let uri = uri
+        .strip_prefix("sips:")
+        .or_else(|| uri.strip_prefix("sip:"))
+        .unwrap_or(uri);
 
     // URI parameters and headers trail the user part.
     let uri = uri.split([';', '?']).next().unwrap_or(uri);
     let user = uri.split('@').next().unwrap_or(uri);
-    user.split(':').next().unwrap_or(user).to_string() // drop any port
+    let user = user.split(':').next().unwrap_or(user);
+    let bytes = user.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                decoded.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    // A caller identity is UTF-8; do not replace invalid encoded bytes with a
+    // different identity. Malformed percent escapes are copied above as written.
+    String::from_utf8(decoded).unwrap_or_else(|_| user.to_string())
 }
 
 /// Build a call target, adding the configured host when the number has none.
@@ -177,6 +200,38 @@ pub fn call_target(number: &str, host: &str) -> String {
         return number.to_string();
     }
     format!("sip:{}@{}", number, host)
+}
+
+/// Pin the optional UDP proxy for this endpoint's lifetime. A hostname left in
+/// rvoip's Route URI would be resolved again on each authentication attempt.
+async fn resolve_proxy(proxy: &str, bind_addr: std::net::SocketAddr) -> Result<Option<std::net::SocketAddr>, SipError> {
+    let proxy = proxy.trim();
+    if proxy.is_empty() {
+        return Ok(None);
+    }
+    let invalid = || SipError("Outbound-Proxy muss ein Host oder eine IP mit optionalem Port sein.".to_string());
+    let (host, port) = if let Ok(address) = proxy.parse::<std::net::SocketAddr>() {
+        (address.ip().to_string(), address.port())
+    } else if let Ok(ip) = proxy.parse::<std::net::IpAddr>() {
+        (ip.to_string(), 5060)
+    } else if let Some((host, port)) = proxy.rsplit_once(':') {
+        if host.is_empty() || host.contains(':') {
+            return Err(invalid());
+        }
+        (host.to_string(), port.parse::<u16>().map_err(|_| invalid())?)
+    } else {
+        (proxy.to_string(), 5060)
+    };
+    if port == 0 || host.contains(['/', '@', ';', '?', '<', '>', '[', ']']) || host.chars().any(char::is_whitespace) {
+        return Err(invalid());
+    }
+    let mut addresses = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|_| SipError("Outbound-Proxy nicht auflösbar.".to_string()))?;
+    let address = addresses.find(|address| address.is_ipv4() == bind_addr.is_ipv4());
+    address
+        .map(Some)
+        .ok_or_else(|| SipError("Outbound-Proxy hat keine Adresse für die lokale IP-Familie.".to_string()))
 }
 
 /// The state that the SIP loop, an incoming call's task and the audio pump all
@@ -239,6 +294,7 @@ impl SipClient {
     /// binding is left to all interfaces so the phone works on any network.
     pub async fn connect(
         hostname: &str,
+        proxy: &str,
         username: &str,
         password: &str,
         bind_addr: std::net::SocketAddr,
@@ -248,7 +304,11 @@ impl SipClient {
         // SDP has to carry a routable address, so the endpoint is bound
         // everywhere but advertises the address the OS would use to reach the
         // server.
-        let advertised = local_addr_for(hostname)
+        let proxy = resolve_proxy(proxy, bind_addr).await?;
+        let peer = proxy
+            .map(|address| address.ip().to_string())
+            .unwrap_or_else(|| hostname.to_string());
+        let advertised = local_addr_for(&peer)
             .map(|ip| std::net::SocketAddr::new(ip, bind_addr.port()))
             .unwrap_or(bind_addr);
 
@@ -256,7 +316,7 @@ impl SipClient {
             println!("SIP: hört auf {}, meldet {}", bind_addr, advertised);
         }
 
-        let endpoint = Endpoint::builder()
+        let mut builder = Endpoint::builder()
             .name(username)
             .account(username)
             .password(password)
@@ -264,7 +324,13 @@ impl SipClient {
             .profile(EndpointProfile::LanPbx)
             .bind_addr(bind_addr)
             .advertised_addr(advertised)
-            .media_ports(MEDIA_PORT_START, MEDIA_PORT_END)
+            .media_ports(MEDIA_PORT_START, MEDIA_PORT_END);
+        if let Some(proxy) = proxy {
+            // Loose routing selects the proxy without replacing the logical
+            // registrar, callee or Digest URI with its numeric next hop.
+            builder = builder.outbound_proxy(format!("sip:{proxy};transport=udp;lr"));
+        }
+        let endpoint = builder
             .build()
             .await
             .map_err(|e| SipError(format!("Endpunkt nicht startbar: {}", explain(&e))))?;
@@ -695,6 +761,26 @@ mod tests {
     }
 
     #[test]
+    fn decodes_percent_encoded_user_after_extracting_it() {
+        assert_eq!(caller_number("sip:%2B49891234@host"), "+49891234");
+        assert_eq!(caller_number("sip:%2b49891234@host;tag=abc"), "+49891234");
+        assert_eq!(caller_number("\"Caller\" <sip:%2B49891234@host>;tag=abc"), "+49891234");
+        assert_eq!(caller_number("sip:%2B49%38%39%31%32%33%34@host"), "+49891234");
+        assert_eq!(caller_number("sip:a%40b%3Bc%3Ad%3Fe@host"), "a@b;c:d?e");
+        assert_eq!(caller_number("sip:%252B123@host"), "%2B123");
+        assert_eq!(caller_number("sip:+123@host"), "+123");
+        assert_eq!(caller_number("sip:%C3%A4@host"), "ä");
+    }
+
+    #[test]
+    fn preserves_invalid_percent_encoding() {
+        for user in ["123%", "123%2", "123%GG", "123%2G", "123%FF"] {
+            assert_eq!(caller_number(&format!("sip:{user}@host")), user);
+        }
+        assert_eq!(caller_number("sip:%2B123%GG@host"), "+123%GG");
+    }
+
+    #[test]
     fn strips_uri_parameters_and_ports() {
         assert_eq!(caller_number("sip:1234@host;transport=tcp"), "1234");
         assert_eq!(caller_number("sip:1234@host:5060"), "1234");
@@ -713,5 +799,48 @@ mod tests {
     fn builds_call_target() {
         assert_eq!(call_target("08912345", "10.0.0.1"), "sip:08912345@10.0.0.1");
         assert_eq!(call_target("sip:already@host", "other"), "sip:already@host");
+    }
+
+    #[tokio::test]
+    async fn resolves_optional_proxy_with_default_or_explicit_port() {
+        let bind = "0.0.0.0:5060".parse().unwrap();
+        assert_eq!(resolve_proxy("", bind).await.unwrap(), None);
+        assert_eq!(resolve_proxy("  ", bind).await.unwrap(), None);
+        for (proxy, expected) in [("127.0.0.1", "127.0.0.1:5060"), (" 127.0.0.1:5070 ", "127.0.0.1:5070")] {
+            assert_eq!(
+                resolve_proxy(proxy, bind).await.unwrap(),
+                Some(expected.parse().unwrap())
+            );
+        }
+        let localhost = resolve_proxy("localhost:5070", bind).await.unwrap().unwrap();
+        assert!(localhost.ip().is_loopback());
+        assert!(localhost.is_ipv4());
+        assert_eq!(localhost.port(), 5070);
+        let ipv6_bind = "[::]:5060".parse().unwrap();
+        assert_eq!(
+            resolve_proxy("::1", ipv6_bind).await.unwrap(),
+            Some("[::1]:5060".parse().unwrap())
+        );
+        assert_eq!(
+            resolve_proxy("[::1]:5070", ipv6_bind).await.unwrap(),
+            Some("[::1]:5070".parse().unwrap())
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_or_incompatible_proxy_without_falling_back() {
+        let bind = "0.0.0.0:5060".parse().unwrap();
+        for proxy in [
+            "sip:host",
+            "user@host",
+            "host;lr",
+            "host/path",
+            "host:0",
+            "host:65536",
+            "host:abc",
+            "::1",
+        ] {
+            assert!(resolve_proxy(proxy, bind).await.is_err(), "invalid proxy accepted");
+        }
     }
 }

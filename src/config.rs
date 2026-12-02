@@ -357,6 +357,13 @@ pub static SECTIONS: LazyLock<Vec<SectionSpec>> = LazyLock::new(|| {
                 OptionSpec::new("host", "SIP-Server", ValueType::String)
                     .required()
                     .comment(&["Adresse des SIP-Servers, bspw. die FRITZ!Box."]),
+                OptionSpec::new("proxy", "SIP-Outbound-Proxy", ValueType::String)
+                    .default(str_val(""))
+                    .comment(&[
+                        "Optionaler UDP-Proxy als Host oder IP, ggf. mit Port (Standard: 5060). Leer = deaktiviert.",
+                        "Der Proxy wird beim SIP-Start einmal aufgelöst, damit Authentifizierungsversuche denselben Server erreichen.",
+                        "SIP-Server, Rufnummern und Authentifizierungs-Domain bleiben unverändert.",
+                    ]),
                 OptionSpec::new("user", "SIP-Benutzer", ValueType::String)
                     .required()
                     .comment(&["SIP-Benutzername."]),

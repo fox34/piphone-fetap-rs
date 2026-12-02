@@ -1098,6 +1098,7 @@ impl Phone {
 
         let client = SipClient::connect(
             &config::option_str(&self.config, "sip", "host"),
+            &config::option_str(&self.config, "sip", "proxy"),
             &config::option_str(&self.config, "sip", "user"),
             &config::option_str(&self.config, "sip", "pass"),
             sip_bind_addr(),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.8
+
+Fixes:
+
+- Decode percent-encoded SIP caller numbers before whitelist and ringtone lookup.
+- Add an optional UDP outbound proxy, resolved once per SIP session, to keep
+  REGISTER and INVITE authentication retries on the same provider node.
+
 ## 1.4.7
 
 Development:
