@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.12
+
+Fixes:
+
+- Incoming calls behind a NAT. rvoip rewrote only the Contact of the REGISTER
+  to the address the registrar saw (`received`/`rport`); the Contact of a call
+  kept the private address, so the provider's ACK never arrived. The session
+  now learns that address from the REGISTER response and restarts once with it
+  (once no call is up or ringing), which also fixes the address in the SDP and
+  the Contact of outgoing INVITEs.
+- Hanging up always ends the call locally, even if rvoip still waits for the
+  ACK of an answered call. The BYE is sent in the background, and rvoip's own
+  late end event for that call no longer produces a second end event.
+
 ## 1.4.11
 
 Fixes:
