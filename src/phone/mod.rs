@@ -28,7 +28,7 @@ use crate::audio::{Audio, Tone};
 use crate::command::Command;
 use crate::config::{self, Table};
 use crate::gpio::{Gpio, Led, Watcher};
-use crate::sip::{CallDecision, SipClient, SipEvent};
+use crate::sip::{CallDecision, SessionEnd, SipClient, SipEvent};
 use crate::sounds::{self, Sound};
 use crate::sync::lock;
 
@@ -141,6 +141,12 @@ pub struct Phone {
     /// `None` while a session holds it; the session gives it back when it ends,
     /// so a command issued during a reconnect is not lost.
     sip_receiver: Mutex<Option<mpsc::Receiver<SipCommand>>>,
+    /// The public address the registrar saw us under, once a session learned it.
+    ///
+    /// It survives sessions, because the next one has to advertise it from the
+    /// start - the Contact of a call is fixed when the endpoint is built. It is
+    /// reset when the network drops: a different network means a different NAT.
+    sip_public_addr: Mutex<Option<std::net::SocketAddr>>,
 
     /// Give up on a call nobody picked up.
     ring_timeout: Timer,
@@ -335,6 +341,7 @@ impl Phone {
             call_duration,
             sip_commands: Mutex::new(sip_commands),
             sip_receiver,
+            sip_public_addr: Mutex::new(None),
         });
 
 
@@ -1060,6 +1067,7 @@ impl Phone {
             if !reachable(&host).await {
                 if self.is_connected.swap(false, Ordering::SeqCst) {
                     println!("WLAN-Verbindung wurde getrennt.");
+                    *lock(&self.sip_public_addr) = None;
                     self.send_command(SipCommand::Shutdown);
                 }
 
@@ -1083,7 +1091,13 @@ impl Phone {
             }
 
             match self.run_sip().await {
-                Ok(()) => {}
+                Ok(SessionEnd::Readdress(_)) => {
+                    // The session ended on purpose, with the new address stored:
+                    // start the next one at once, every second of waiting is a
+                    // second in which an incoming call cannot be answered.
+                    continue;
+                }
+                Ok(SessionEnd::Stopped) => {}
                 Err(e) => println!("{}", e),
             }
 
@@ -1093,15 +1107,20 @@ impl Phone {
     }
 
     /// Run one SIP session until it ends.
-    async fn run_sip(self: &Arc<Self>) -> Result<(), crate::sip::SipError> {
+    ///
+    /// A session that ends because the registrar sees a different public address
+    /// leaves that address in `sip_public_addr` for the next one.
+    async fn run_sip(self: &Arc<Self>) -> Result<SessionEnd, crate::sip::SipError> {
         let (events_tx, mut events_rx) = mpsc::channel::<SipEvent>(32);
 
+        let public = *lock(&self.sip_public_addr);
         let client = SipClient::connect(
             &config::option_str(&self.config, "sip", "host"),
             &config::option_str(&self.config, "sip", "proxy"),
             &config::option_str(&self.config, "sip", "user"),
             &config::option_str(&self.config, "sip", "pass"),
             sip_bind_addr(),
+            public,
             EARPIECE_ALSA,
             self.options.verbose,
         )
@@ -1146,7 +1165,11 @@ impl Phone {
         handler.abort();
         *lock(&self.sip_receiver) = Some(commands);
 
-        result
+        let end = result?;
+        if let SessionEnd::Readdress(address) = end {
+            *lock(&self.sip_public_addr) = Some(address);
+        }
+        Ok(end)
     }
 
     /// Install a fresh command channel, used when the old one was lost.

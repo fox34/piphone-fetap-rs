@@ -281,6 +281,15 @@ there; what it used to cost is left out.
 - **Log `CallProgress`** - it carries the status code, and without it a failed call looks unsent.
 - **Exit with `SipCommand::Shutdown`**, which hangs up and unregisters before the process ends, so the
   other end gets a BYE instead of dead air. `Phone::stop_sip` waits a second: the teardown is invisible.
+- **The Contact of calls must be the public address.** rvoip rewrites only the REGISTER's Contact from
+  `received`/`rport`; we read the same Via from a SIP trace with the `ViaOnly` redactor (keeps Via/CSeq
+  only, no body) and rebuild the session with `public`, because the dialog Contact is fixed at build time.
+  The readdress waits until no call is up or ringing. `tests/sip_nat.rs` covers it on loopback.
+- **The old endpoint must be `shutdown()` before the next one binds port 5060**: dropping it leaves rvoip's
+  tasks holding the socket.
+- **Hangup ends a call locally at once and remembers its id**, so rvoip's own late end event (`CallEnded`,
+  `CallFailed`, `CallCancelled`) is swallowed rather than reported twice. The BYE goes out from a
+  background task, because an answered call that never saw its ACK cannot be hung up by rvoip.
 
 ## Threads, timing and state
 

@@ -142,6 +142,7 @@ async fn registration_and_invite_auth_retries_keep_proxy_and_registrar_domain() 
             "loopback-test-user",
             "dummy-test-password",
             bind_addr,
+            None,
             "unused-test-audio-device",
             false,
         )
