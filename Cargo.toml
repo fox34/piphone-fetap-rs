@@ -1,9 +1,9 @@
 [package]
 name = "piphone"
-version = "1.4.12"
+version = "1.4.13"
 authors = ["Steffen Manzer"]
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.95"
 description = "Headless SIP telephone inside a historical rotary dial phone (Raspberry Pi Zero 2W)"
 license = "MIT"
 
@@ -38,9 +38,9 @@ tokio = { version = "1", features = [
 ] }
 
 # SIP stack - replaces linphonec
-rvoip = "0.3.12"
+rvoip = "0.5.10"
 # Its RFC 3263 resolver, to resolve the outbound proxy once (see sip::proxy_route).
-rvoip-sip-dialog = "0.3.12"
+rvoip-sip-dialog = "0.5.10"
 
 # Web interface
 axum = "0.8"
@@ -58,7 +58,7 @@ regex = "1"
 chrono = { version = "0.4", features = ["clock"] }
 
 # Randomised sleep-music order
-rand = "0.9"
+rand = "0.10"
 
 # Decoding the ringtones and tones in `sounds/`. Only the WAV and MP3 features are
 # enabled, because those are the only formats in use. `pcm` is the decoder for

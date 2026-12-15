@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.13
+
+Dependencies:
+
+- `rvoip` and `rvoip-sip-dialog` 0.3.12 → 0.5.10, `rand` 0.9 → 0.10.
+- Minimum Rust version 1.91 → 1.95, which rvoip 0.5 requires.
+
 ## 1.4.12
 
 Fixes:
